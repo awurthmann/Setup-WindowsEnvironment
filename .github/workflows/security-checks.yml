@@ -1,0 +1,66 @@
+name: Security checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  security-checks:
+    name: PowerShell checks
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate Windows PowerShell syntax
+        shell: powershell
+        run: |
+          $files = @(Get-ChildItem -LiteralPath $env:GITHUB_WORKSPACE -Recurse -File | Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1' })
+          if ($files.Count -eq 0) { throw "No PowerShell source files found" }
+          $failed = $false
+          foreach ($file in $files) {
+            $tokens = $null
+            $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count -gt 0) {
+              $parseErrors | Format-List
+              $failed = $true
+            }
+          }
+          if ($failed) { throw "PowerShell syntax errors detected" }
+      - name: Check PSScriptAnalyzer errors
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem -LiteralPath $env:GITHUB_WORKSPACE -Recurse -File | Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1' })
+          if ($files.Count -eq 0) { throw "No PowerShell source files found" }
+          Import-Module PSScriptAnalyzer -ErrorAction Stop
+          $failed = $false
+          foreach ($file in $files) {
+            Write-Host "Analyzing $($file.FullName)"
+            $findings = @(Invoke-ScriptAnalyzer -ScriptDefinition ([IO.File]::ReadAllText($file.FullName)) -Severity Error,ParseError -IncludeSuppressed -Settings @{ Severity = @('Error', 'ParseError') } -ErrorAction Stop)
+            $findings | Format-Table -AutoSize
+            if ($findings.Count -gt 0) { $failed = $true }
+          }
+          if ($failed) { throw "PSScriptAnalyzer findings detected" }
+      - name: Report PSScriptAnalyzer warnings
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem -LiteralPath $env:GITHUB_WORKSPACE -Recurse -File | Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1' })
+          if ($files.Count -eq 0) { throw "No PowerShell source files found" }
+          Import-Module PSScriptAnalyzer -ErrorAction Stop
+          $failed = $false
+          foreach ($file in $files) {
+            Write-Host "Analyzing $($file.FullName)"
+            $findings = @(Invoke-ScriptAnalyzer -ScriptDefinition ([IO.File]::ReadAllText($file.FullName)) -Severity Warning -IncludeSuppressed -Settings @{ Severity = @('Warning') } -ErrorAction Stop)
+            $findings | Format-Table -AutoSize
+            if ($findings.Count -gt 0) { $failed = $true }
+          }
+          if ($failed) { throw "PSScriptAnalyzer findings detected" }
